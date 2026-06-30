@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Forêt Nocturne — Écosystème d'Esprits Lumineux</title>
+<style>
+  /* ============================================================
+     STYLE GLOBAL & AMBIANCE
+     ============================================================ */
+  :root {
+    /* Palette nuit : bleu-violet profond, jamais de noir pur. */
+    --nuit:        #12101c;
+    --nuit-clair:  #1b1830;
+    --texte:       #cfc8ee;
+    --texte-doux:  #8a83b0;
+    --accent:      #9d7bff;  /* violet lumineux pour les accents UI */
+    --halo:        rgba(157, 123, 255, 0.25);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--nuit);
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--texte);
+    /* Empêche la sélection de texte pendant qu'on joue avec les curseurs. */
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Le canvas occupe tout l'écran ; le reste de l'UI flotte au-dessus. */
+  #scene {
+    position: fixed;
+    inset: 0;
+    display: block;
+  }
+
+  /* ---- Compteur de population (coin haut-gauche, discret) ---- */
+  #hud {
+    position: fixed;
+    top: 18px;
+    left: 20px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--texte-doux);
+    letter-spacing: 0.04em;
+    pointer-events: none;       /* purement décoratif, ne bloque pas la souris */
+    text-shadow: 0 0 12px rgba(0,0,0,0.6);
+  }
+  #hud .valeur {
+    color: var(--texte);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  /* ---- Panneau de réglages (coin haut-droit, épuré) ---- */
+  #panneau {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    width: 234px;
+    padding: 16px 18px 18px;
+    background: rgba(27, 24, 48, 0.55);
+    border: 1px solid rgba(157, 123, 255, 0.18);
+    border-radius: 14px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+    font-size: 12px;
+  }
+  #panneau h1 {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--texte-doux);
+    margin-bottom: 14px;
+  }
+
+  .reglage { margin-bottom: 13px; }
+  .reglage label {
+    display: flex;
+    justify-content: space-between;
+    color: var(--texte-doux);
+    margin-bottom: 5px;
+  }
+  .reglage label .nombre {
+    color: var(--texte);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Curseurs personnalisés, sobres et lumineux. */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 4px;
+    background: rgba(157, 123, 255, 0.18);
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--halo);
+    border: none;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--halo);
+    border: none;
+  }
+
+  /* Boutons d'action. */
+  .boutons {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .boutons button {
+    flex: 1;
+    padding: 8px 0;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--texte);
+    background: rgba(157, 123, 255, 0.12);
+    border: 1px solid rgba(157, 123, 255, 0.25);
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.05s ease;
+  }
+  .boutons button:hover { background: rgba(157, 123, 255, 0.22); }
+  .boutons button:active { transform: scale(0.96); }
+</style>
+</head>
+<body>
+  <!-- Toute la simulation se dessine ici. -->
+  <canvas id="scene"></canvas>
+
+  <!-- Compteur de population en direct. -->
+  <div id="hud">
+    Population <span class="valeur" id="hud-pop">0</span><br>
+    Nourriture <span class="valeur" id="hud-food">0</span><br>
+    Génération <span class="valeur" id="hud-gen">0</span>
+  </div>
+
+  <!-- Panneau de réglages. -->
+  <div id="panneau">
+    <h1>Forêt Nocturne</h1>
+
+    <div class="reglage">
+      <label>Vitesse de simulation <span class="nombre" id="lbl-vitesse">1.0×</span></label>
+      <input type="range" id="set-vitesse" min="0.1" max="3" step="0.1" value="1">
+    </div>
+
+    <div class="reglage">
+      <label>Apparition de nourriture <span class="nombre" id="lbl-food">1.0×</span></label>
+      <input type="range" id="set-food" min="0" max="3" step="0.1" value="1">
+    </div>
+
+    <div class="reglage">
+      <label>Taux de mutation <span class="nombre" id="lbl-mutation">8%</span></label>
+      <input type="range" id="set-mutation" min="0" max="40" step="1" value="8">
+    </div>
+
+    <div class="reglage">
+      <label>Population de départ <span class="nombre" id="lbl-depart">40</span></label>
+      <input type="range" id="set-depart" min="5" max="150" step="1" value="40">
+    </div>
+
+    <div class="boutons">
+      <button id="btn-pause">Pause</button>
+      <button id="btn-reset">Reset</button>
+    </div>
+  </div>
+
+<script>
+"use strict";
+/* ================================================================
+   FORÊT NOCTURNE — Écosystème évolutif d'esprits lumineux (V1)
+   ----------------------------------------------------------------
+   Architecture pensée pour l'extension :
+
+   - GENES        : dictionnaire central décrivant chaque gène (min,
+                    max, valeur de départ). Ajouter un gène = ajouter
+                    une entrée ici ; tout le reste (héritage, mutation)
+                    le prend en compte automatiquement.
+   - Genome       : helpers pour créer / muter un génome.
+   - Spirit       : un esprit. Sa logique de comportement vit dans
+                    update() — c'est là qu'on branchera de nouveaux
+                    comportements plus tard.
+   - Food         : une lueur de nourriture.
+   - World        : contient toute la simulation (esprits, nourriture,
+                    particules d'ambiance) et la boucle de mise à jour.
+   - Rendu        : fonctions de dessin séparées de la logique.
+
+   Tout est en coordonnées "monde" = pixels écran pour rester simple.
+   ================================================================ */
+
+/* ----------------------------------------------------------------
+   1. OUTILS GÉNÉRIQUES
+   ---------------------------------------------------------------- */
+const rand   = (min, max) => min + Math.random() * (max - min);
+const clamp  = (v, min, max) => v < min ? min : (v > max ? max : v);
+const lerp   = (a, b, t) => a + (b - a) * t;
+const TWO_PI = Math.PI * 2;
+
+/* ----------------------------------------------------------------
+   2. DÉFINITION DES GÈNES  (le cœur extensible)
+   ----------------------------------------------------------------
+   Chaque gène : { min, max, base } où `base` sert à la population
+   initiale (avec un peu de variation). Pour ajouter un gène, il
+   suffit d'ajouter une entrée ici et de l'utiliser dans Spirit.
+   ---------------------------------------------------------------- */
+const GENES = {
+  vitesse:  { min: 0.25, max: 2.6,  base: 1.0 },  // facteur de vitesse de déplacement
+  taille:   { min: 1.6,  max: 5.5,  base: 3.0 },  // rayon visuel de l'esprit
+  vision:   { min: 40,   max: 320,  base: 130 },  // portée de détection de la nourriture
+};
+
+const Genome = {
+  /* Crée un génome de départ : la valeur `base` de chaque gène,
+     légèrement bruitée pour donner de la diversité dès le début. */
+  aleatoire() {
+    const g = {};
+    for (const [nom, def] of Object.entries(GENES)) {
+      const variation = (def.max - def.min) * 0.15;
+      g[nom] = clamp(def.base + rand(-variation, variation), def.min, def.max);
+    }
+    return g;
+  },
+
+  /* Copie un génome parent en appliquant une mutation gaussienne
+     douce à chaque gène. `taux` ∈ [0,1] règle l'amplitude. */
+  muter(parent, taux) {
+    const g = {};
+    for (const [nom, def] of Object.entries(GENES)) {
+      const ampleur = (def.max - def.min) * taux;
+      // bruit ~ gaussien approché (somme de 2 uniformes) pour des
+      // petites mutations fréquentes et de rares grandes.
+      const bruit = (Math.random() + Math.random() - 1) * ampleur;
+      g[nom] = clamp(parent[nom] + bruit, def.min, def.max);
+    }
+    return g;
+  },
+};
+
+/* ----------------------------------------------------------------
+   3. CONSTANTES D'ÉQUILIBRE (faciles à régler)
+   ---------------------------------------------------------------- */
+const CONF = {
+  energieMax:        100,   // énergie maximale d'un esprit
+  energieNaissance:  45,    // énergie d'un nouveau-né
+  seuilReproduction: 80,    // énergie requise pour se reproduire
+  coutReproduction:  45,    // énergie dépensée en se reproduisant
+  energieParFood:    32,    // énergie gagnée en mangeant une lueur
+  coutBaseVie:       2.2,   // perte d'énergie par seconde, au repos
+  coutMouvement:     1.6,   // surcoût lié au déplacement (× vitesse²)
+  vitessePx:         46,    // pixels/seconde pour un gène vitesse = 1
+  errance:           2.4,   // intensité de la dérive aléatoire (flottement)
+  rayonFood:         3.2,   // rayon d'une lueur de nourriture
+  distanceRepas:     9,     // distance à laquelle on consomme la nourriture
+  foodMaxParSec:     8,     // apparitions/seconde quand le curseur = 1×
+  foodPlafond:       320,   // nombre max de lueurs simultanées
+};
+
+/* ----------------------------------------------------------------
+   4. NOURRITURE
+   ---------------------------------------------------------------- */
+class Food {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.morte = false;
+    // Légère pulsation propre pour que la nourriture "respire".
+    this.phase = Math.random() * TWO_PI;
+  }
+}
+
+/* ----------------------------------------------------------------
+   5. ESPRIT LUMINEUX
+   ---------------------------------------------------------------- */
+class Spirit {
+  constructor(x, y, genome, generation = 0) {
+    this.x = x;
+    this.y = y;
+    this.genome = genome;
+    this.generation = generation;
+
+    this.energie = CONF.energieNaissance;
+    this.morte = false;
+
+    // État de mouvement : direction courante + une cible de dérive
+    // qui change lentement pour un déplacement organique.
+    this.angle = Math.random() * TWO_PI;
+    this.vx = 0;
+    this.vy = 0;
+
+    // Phase de scintillement individuelle (le halo "pulse").
+    this.scintille = Math.random() * TWO_PI;
+
+    // Petite teinte propre pour varier les couleurs des esprits.
+    // Teinte autour du cyan/violet pour rester dans l'ambiance.
+    this.teinte = rand(150, 280);
+  }
+
+  // Accès lisible aux gènes.
+  get vitesse() { return this.genome.vitesse; }
+  get taille()  { return this.genome.taille; }
+  get vision()  { return this.genome.vision; }
+
+  /* Logique de l'esprit pour un pas de temps `dt` (en secondes).
+     C'est ici qu'on ajoutera de nouveaux comportements plus tard. */
+  update(dt, world) {
+    /* --- 1. Perception : trouver la nourriture la plus proche
+       dans le rayon de vision. --- */
+    const cible = world.nourritureLaPlusProche(this.x, this.y, this.vision);
+
+    /* --- 2. Décision : se diriger vers la cible, sinon errer. --- */
+    let dirX, dirY;
+    if (cible) {
+      dirX = cible.x - this.x;
+      dirY = cible.y - this.y;
+      const d = Math.hypot(dirX, dirY) || 1;
+      dirX /= d; dirY /= d;
+      // On oriente progressivement l'angle vers la cible (virage doux).
+      this.angle = lerp_angle(this.angle, Math.atan2(dirY, dirX), 0.18);
+    } else {
+      // Errance : l'angle dérive lentement de façon aléatoire.
+      this.angle += rand(-1, 1) * CONF.errance * dt;
+    }
+
+    // Petit tremblement permanent pour casser toute ligne droite.
+    const flottement = Math.sin(this.scintille * 1.7) * 0.25 * dt;
+    const ax = Math.cos(this.angle + flottement);
+    const ay = Math.sin(this.angle + flottement);
+
+    /* --- 3. Déplacement --- */
+    const v = CONF.vitessePx * this.vitesse;
+    // Lissage de la vélocité => mouvement flottant, pas saccadé.
+    this.vx = lerp(this.vx, ax * v, 0.08);
+    this.vy = lerp(this.vy, ay * v, 0.08);
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+
+    // Rebond doux sur les bords du monde.
+    const m = 8;
+    if (this.x < m)            { this.x = m;            this.angle = Math.PI - this.angle; }
+    if (this.x > world.w - m)  { this.x = world.w - m;  this.angle = Math.PI - this.angle; }
+    if (this.y < m)            { this.y = m;            this.angle = -this.angle; }
+    if (this.y > world.h - m)  { this.y = world.h - m;  this.angle = -this.angle; }
+
+    /* --- 4. Manger --- */
+    if (cible) {
+      const d = Math.hypot(cible.x - this.x, cible.y - this.y);
+      if (d < CONF.distanceRepas + this.taille) {
+        cible.morte = true;
+        this.energie = Math.min(CONF.energieMax, this.energie + CONF.energieParFood);
+      }
+    }
+
+    /* --- 5. Métabolisme : on dépense de l'énergie en permanence,
+       davantage si on est rapide. --- */
+    const cout = CONF.coutBaseVie
+               + CONF.coutMouvement * this.vitesse * this.vitesse;
+    this.energie -= cout * dt;
+    if (this.energie <= 0) { this.morte = true; return; }
+
+    /* --- 6. Reproduction --- */
+    if (this.energie >= CONF.seuilReproduction) {
+      this.energie -= CONF.coutReproduction;
+      const genomeEnfant = Genome.muter(this.genome, world.tauxMutation);
+      const enfant = new Spirit(
+        this.x + rand(-6, 6),
+        this.y + rand(-6, 6),
+        genomeEnfant,
+        this.generation + 1
+      );
+      // L'enfant hérite d'une teinte proche du parent (dérive douce).
+      enfant.teinte = (this.teinte + rand(-12, 12) + 360) % 360;
+      world.naissances.push(enfant);
+    }
+
+    // Avance la phase de scintillement.
+    this.scintille += dt * 3;
+  }
+}
+
+/* Interpolation d'angle (gère le passage par ±π) pour des virages
+   toujours par le plus court chemin. */
+function lerp_angle(a, b, t) {
+  let diff = (b - a + Math.PI) % TWO_PI - Math.PI;
+  if (diff < -Math.PI) diff += TWO_PI;
+  return a + diff * t;
+}
+
+/* ----------------------------------------------------------------
+   6. PARTICULES D'AMBIANCE (poussière lumineuse en fond)
+   ---------------------------------------------------------------- */
+class Poussiere {
+  constructor(w, h) { this.reset(w, h, true); }
+  reset(w, h, partout) {
+    this.x = Math.random() * w;
+    this.y = partout ? Math.random() * h : h + 10;
+    this.r = rand(0.4, 1.6);
+    this.vy = rand(-3, -9);            // monte doucement
+    this.vx = rand(-4, 4);
+    this.vie = rand(6, 16);
+    this.age = 0;
+    this.lum = rand(0.05, 0.22);       // luminosité très faible
+  }
+  update(dt, w, h) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.age += dt;
+    if (this.age > this.vie || this.y < -10) this.reset(w, h, false);
+  }
+}
+
+/* ----------------------------------------------------------------
+   7. MONDE / SIMULATION
+   ---------------------------------------------------------------- */
+class World {
+  constructor(w, h) {
+    this.resize(w, h);
+    // Paramètres réglables en direct via l'UI.
+    this.vitesseSim   = 1.0;   // facteur de temps global
+    this.tauxFood     = 1.0;   // multiplicateur d'apparition de nourriture
+    this.tauxMutation = 0.08;  // amplitude des mutations
+    this.populationDepart = 40;
+
+    this.reset();
+  }
+
+  resize(w, h) { this.w = w; this.h = h; }
+
+  reset() {
+    this.spirits     = [];
+    this.naissances  = [];   // tampon des enfants nés pendant l'update
+    this.foods       = [];
+    this.poussieres  = [];
+    this.foodAccu    = 0;    // accumulateur fractionnaire d'apparitions
+    this.generationMax = 0;
+
+    // Population initiale.
+    for (let i = 0; i < this.populationDepart; i++) {
+      this.spirits.push(new Spirit(
+        rand(0, this.w), rand(0, this.h), Genome.aleatoire(), 0
+      ));
+    }
+    // Réserve de nourriture pour démarrer.
+    for (let i = 0; i < 90; i++) this.ajouterFood();
+
+    // Poussière d'ambiance (densité proportionnelle à la surface).
+    const n = Math.round((this.w * this.h) / 14000);
+    for (let i = 0; i < n; i++) this.poussieres.push(new Poussiere(this.w, this.h));
+  }
+
+  ajouterFood() {
+    if (this.foods.length >= CONF.foodPlafond) return;
+    this.foods.push(new Food(rand(0, this.w), rand(0, this.h)));
+  }
+
+  /* Recherche linéaire de la nourriture la plus proche dans le rayon.
+     Simple et suffisant pour quelques centaines d'éléments ; on
+     pourra passer à une grille spatiale si la population explose. */
+  nourritureLaPlusProche(x, y, rayon) {
+    let best = null, bestD = rayon * rayon;
+    for (const f of this.foods) {
+      if (f.morte) continue;
+      const dx = f.x - x, dy = f.y - y;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = f; }
+    }
+    return best;
+  }
+
+  /* Un pas de simulation. `dt` est en secondes (temps réel),
+     multiplié par la vitesse de simulation. */
+  step(dtReel) {
+    const dt = dtReel * this.vitesseSim;
+
+    /* --- Apparition de nourriture (accumulateur fractionnaire pour
+       gérer proprement les taux < 1 par frame). --- */
+    this.foodAccu += CONF.foodMaxParSec * this.tauxFood * dt;
+    while (this.foodAccu >= 1) {
+      this.ajouterFood();
+      this.foodAccu -= 1;
+    }
+
+    /* --- Mise à jour des esprits. --- */
+    this.naissances.length = 0;
+    for (const s of this.spirits) s.update(dt, this);
+
+    // Intègre les nouveau-nés.
+    if (this.naissances.length) {
+      for (const e of this.naissances) {
+        this.spirits.push(e);
+        if (e.generation > this.generationMax) this.generationMax = e.generation;
+      }
+    }
+
+    /* --- Nettoyage : on retire esprits morts et nourriture consommée.
+       Filtrage in-place pour éviter de recréer des tableaux géants
+       en boucle (la sim doit tenir longtemps). --- */
+    nettoie(this.spirits, s => !s.morte);
+    nettoie(this.foods,   f => !f.morte);
+
+    /* --- Filet de sécurité : si toute la population s'éteint,
+       on réensemence quelques esprits pour relancer la vie. --- */
+    if (this.spirits.length === 0) {
+      for (let i = 0; i < 6; i++) {
+        this.spirits.push(new Spirit(
+          rand(0, this.w), rand(0, this.h), Genome.aleatoire(), 0
+        ));
+      }
+    }
+
+    /* --- Poussière d'ambiance. --- */
+    for (const p of this.poussieres) p.update(dt, this.w, this.h);
+  }
+}
+
+/* Filtrage in-place : garde les éléments pour lesquels keep() est vrai,
+   sans allouer un nouveau tableau. */
+function nettoie(arr, keep) {
+  let n = 0;
+  for (let i = 0; i < arr.length; i++) {
+    if (keep(arr[i])) arr[n++] = arr[i];
+  }
+  arr.length = n;
+}
+
+/* ================================================================
+   8. RENDU
+   ================================================================ */
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d");
+
+/* Dessine une scène complète. Séparé de la logique pour clarté. */
+function dessiner(world) {
+  const { w, h } = world;
+
+  /* --- Fond dégradé bleu-violet nuit (jamais noir pur). --- */
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+  grad.addColorStop(0, "#181428");
+  grad.addColorStop(1, "#0f0d18");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  /* On additionne les lumières => halos qui se mélangent joliment. */
+  ctx.globalCompositeOperation = "lighter";
+
+  /* --- Poussière d'ambiance (discrète, en fond). --- */
+  for (const p of world.poussieres) {
+    // Fondu en entrée/sortie de vie.
+    const k = Math.sin((p.age / p.vie) * Math.PI);
+    const a = p.lum * k;
+    if (a <= 0.002) continue;
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(180, 200, 255, ${a})`;
+    ctx.arc(p.x, p.y, p.r, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  /* --- Nourriture : petites lueurs ambre/or, couleur distincte
+     des esprits pour qu'on les repère d'un coup d'œil. --- */
+  for (const f of world.foods) {
+    const pulse = 0.7 + 0.3 * Math.sin(f.phase + performance.now() * 0.003);
+    halo(f.x, f.y, CONF.rayonFood * 5, `rgba(255, 196, 92, ${0.14 * pulse})`);
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(255, 224, 150, ${0.9 * pulse})`;
+    ctx.arc(f.x, f.y, CONF.rayonFood, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  /* --- Esprits lumineux : halo doux + cœur brillant. --- */
+  for (const s of world.spirits) {
+    // La luminosité reflète l'énergie : un esprit affamé pâlit.
+    const vitalite = clamp(s.energie / CONF.energieMax, 0.15, 1);
+    const pulse = 0.82 + 0.18 * Math.sin(s.scintille);
+    const r = s.taille;
+
+    const couleurCoeur = `hsla(${s.teinte}, 90%, 82%, ${0.95 * vitalite})`;
+    const couleurHalo  = `hsla(${s.teinte}, 95%, 65%, ${0.18 * vitalite * pulse})`;
+
+    // Halo diffus (rayon proportionnel à la taille et à la vitalité).
+    halo(s.x, s.y, r * 7 * (0.6 + 0.4 * vitalite), couleurHalo);
+
+    // Cœur brillant.
+    ctx.beginPath();
+    ctx.fillStyle = couleurCoeur;
+    ctx.arc(s.x, s.y, r * pulse, 0, TWO_PI);
+    ctx.fill();
+  }
+
+  // On rétablit le mode normal pour le reste.
+  ctx.globalCompositeOperation = "source-over";
+}
+
+/* Dessine un halo radial doux centré en (x,y). */
+function halo(x, y, rayon, couleur) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rayon);
+  g.addColorStop(0, couleur);
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, rayon, 0, TWO_PI);
+  ctx.fill();
+}
+
+/* ================================================================
+   9. BOUCLE PRINCIPALE & DPI
+   ================================================================ */
+let world;
+let enPause = false;
+let dernierTemps = performance.now();
+
+/* Adapte le canvas à la fenêtre + densité de pixels (écrans Retina). */
+function ajusterCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth, h = window.innerHeight;
+  canvas.width  = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  canvas.style.width  = w + "px";
+  canvas.style.height = h + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // on travaille en coords CSS
+  if (world) world.resize(w, h);
+  return { w, h };
+}
+
+function boucle(maintenant) {
+  // dt borné pour éviter un saut géant après un onglet en arrière-plan.
+  let dt = (maintenant - dernierTemps) / 1000;
+  dt = clamp(dt, 0, 0.05);
+  dernierTemps = maintenant;
+
+  if (!enPause) world.step(dt);
+  dessiner(world);
+  majHUD();
+
+  requestAnimationFrame(boucle);
+}
+
+/* ================================================================
+   10. INTERFACE (HUD + réglages + boutons)
+   ================================================================ */
+const el = id => document.getElementById(id);
+
+function majHUD() {
+  el("hud-pop").textContent  = world.spirits.length;
+  el("hud-food").textContent = world.foods.length;
+  el("hud-gen").textContent  = world.generationMax;
+}
+
+/* --- Branche un curseur sur une propriété du monde, avec affichage. --- */
+function brancherCurseur(idCurseur, idLabel, format, appliquer) {
+  const curseur = el(idCurseur);
+  const label = el(idLabel);
+  const maj = () => {
+    const v = parseFloat(curseur.value);
+    label.textContent = format(v);
+    appliquer(v);
+  };
+  curseur.addEventListener("input", maj);
+  maj(); // applique la valeur initiale
+}
+
+function initUI() {
+  brancherCurseur("set-vitesse", "lbl-vitesse",
+    v => v.toFixed(1) + "×", v => world.vitesseSim = v);
+
+  brancherCurseur("set-food", "lbl-food",
+    v => v.toFixed(1) + "×", v => world.tauxFood = v);
+
+  brancherCurseur("set-mutation", "lbl-mutation",
+    v => v + "%", v => world.tauxMutation = v / 100);
+
+  brancherCurseur("set-depart", "lbl-depart",
+    v => String(v | 0), v => world.populationDepart = v | 0);
+
+  // Pause / reprise.
+  el("btn-pause").addEventListener("click", () => {
+    enPause = !enPause;
+    el("btn-pause").textContent = enPause ? "Reprendre" : "Pause";
+  });
+
+  // Reset : on repart d'une nouvelle population (garde les réglages).
+  el("btn-reset").addEventListener("click", () => {
+    world.reset();
+    if (enPause) { enPause = false; el("btn-pause").textContent = "Pause"; }
+  });
+}
+
+/* ================================================================
+   11. DÉMARRAGE
+   ================================================================ */
+function demarrer() {
+  const { w, h } = ajusterCanvas();
+  world = new World(w, h);
+  initUI();
+  dernierTemps = performance.now();
+  requestAnimationFrame(boucle);
+}
+
+window.addEventListener("resize", ajusterCanvas);
+demarrer();
+</script>
+</body>
+</html>
