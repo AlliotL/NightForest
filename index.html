@@ -144,6 +144,39 @@
   }
   .boutons button:hover { background: rgba(157, 123, 255, 0.22); }
   .boutons button:active { transform: scale(0.96); }
+
+  /* Légende : comment lire l'apparence des esprits (mapping gène → visuel). */
+  .legende {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(157, 123, 255, 0.15);
+  }
+  .legende .titre {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--texte-doux);
+    margin-bottom: 9px;
+  }
+  .legende ul { list-style: none; }
+  .legende li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--texte-doux);
+    margin-bottom: 6px;
+    line-height: 1.3;
+  }
+  .legende li b { color: var(--texte); font-weight: 600; }
+  /* Petite pastille d'icône lumineuse devant chaque ligne. */
+  .legende .ic {
+    flex: 0 0 16px;
+    text-align: center;
+    color: var(--accent);
+    text-shadow: 0 0 8px var(--halo);
+  }
 </style>
 </head>
 <body>
@@ -185,23 +218,41 @@
       <button id="btn-pause">Pause</button>
       <button id="btn-reset">Reset</button>
     </div>
+
+    <!-- Comment lire les esprits : mapping gène → apparence. -->
+    <div class="legende">
+      <div class="titre">Lire les esprits</div>
+      <ul>
+        <li><span class="ic">●</span><span><b>Taille</b> du point = corpulence</span></li>
+        <li><span class="ic">↹</span><span><b>Étirement</b> fuselé = vitesse</span></li>
+        <li><span class="ic">◐</span><span><b>Teinte</b> (vert→rose) = vision</span></li>
+        <li><span class="ic">✦</span><span><b>Éclat</b> de la lueur = énergie</span></li>
+      </ul>
+    </div>
   </div>
 
 <script>
 "use strict";
 /* ================================================================
-   FORÊT NOCTURNE — Écosystème évolutif d'esprits lumineux (V1)
+   FORÊT NOCTURNE — Écosystème évolutif d'esprits lumineux (V2)
    ----------------------------------------------------------------
+   V2 : le génome pilote désormais l'APPARENCE (taille, silhouette
+   fuselée, teinte, éclat) pour qu'on lise l'évolution à l'écran.
+   La logique de survie/reproduction de la V1 est inchangée.
+
    Architecture pensée pour l'extension :
 
    - GENES        : dictionnaire central décrivant chaque gène (min,
                     max, valeur de départ). Ajouter un gène = ajouter
-                    une entrée ici ; tout le reste (héritage, mutation)
-                    le prend en compte automatiquement.
+                    une entrée ici ; tout le reste (héritage, mutation,
+                    normalisation pour l'apparence) le prend en compte.
    - Genome       : helpers pour créer / muter un génome.
    - Spirit       : un esprit. Sa logique de comportement vit dans
                     update() — c'est là qu'on branchera de nouveaux
-                    comportements plus tard.
+                    comportements plus tard. Naissance/mort en fondu.
+   - apparence()  : mapping centralisé GÈNES + énergie → paramètres de
+                    dessin. LE point unique pour régler la lecture
+                    visuelle de l'évolution.
    - Food         : une lueur de nourriture.
    - World        : contient toute la simulation (esprits, nourriture,
                     particules d'ambiance) et la boucle de mise à jour.
@@ -275,6 +326,9 @@ const CONF = {
   distanceRepas:     9,     // distance à laquelle on consomme la nourriture
   foodMaxParSec:     8,     // apparitions/seconde quand le curseur = 1×
   foodPlafond:       320,   // nombre max de lueurs simultanées
+  dureeNaissance:    0.9,   // secondes du fondu d'apparition d'un esprit
+  dureeMort:         1.4,   // secondes du fondu d'extinction à la mort
+  lissageVitalite:   0.06,  // douceur des transitions d'éclat (énergie)
 };
 
 /* ----------------------------------------------------------------
@@ -301,7 +355,19 @@ class Spirit {
     this.generation = generation;
 
     this.energie = CONF.energieNaissance;
-    this.morte = false;
+    this.morte = false;        // prêt à être retiré du tableau (nettoyage)
+
+    /* --- Cycle de vie visuel (V2) ---
+       On ne supprime plus un esprit brutalement : il naît en fondu et
+       s'éteint en fondu. Ces champs ne pilotent QUE le rendu, pas la
+       survie (la logique V1 reste intacte). */
+    this.naissanceFade = 0;    // 0 → 1 : apparition progressive
+    this.mourante = false;     // en cours d'extinction (plus d'interaction)
+    this.mortFade = 1;         // 1 → 0 : la lueur qui s'éteint
+
+    // Vitalité affichée : version lissée de l'énergie, pour que l'éclat
+    // monte/descende en douceur plutôt que par à-coups.
+    this.vitaliteAff = this.energie / CONF.energieMax;
 
     // État de mouvement : direction courante + une cible de dérive
     // qui change lentement pour un déplacement organique.
@@ -311,10 +377,6 @@ class Spirit {
 
     // Phase de scintillement individuelle (le halo "pulse").
     this.scintille = Math.random() * TWO_PI;
-
-    // Petite teinte propre pour varier les couleurs des esprits.
-    // Teinte autour du cyan/violet pour rester dans l'ambiance.
-    this.teinte = rand(150, 280);
   }
 
   // Accès lisible aux gènes.
@@ -325,6 +387,24 @@ class Spirit {
   /* Logique de l'esprit pour un pas de temps `dt` (en secondes).
      C'est ici qu'on ajoutera de nouveaux comportements plus tard. */
   update(dt, world) {
+    /* --- 0. Cycle de vie visuel (V2) ---
+       Le fondu d'apparition avance toujours. */
+    if (this.naissanceFade < 1) {
+      this.naissanceFade = Math.min(1, this.naissanceFade + dt / CONF.dureeNaissance);
+    }
+
+    /* Esprit en train de mourir : il dérive doucement pendant que sa
+       lueur s'éteint, sans plus manger ni se reproduire. Quand le fondu
+       atteint zéro, on le marque pour le nettoyage. */
+    if (this.mourante) {
+      this.mortFade -= dt / CONF.dureeMort;
+      this.x += this.vx * dt * 0.3;   // inertie résiduelle, ralentie
+      this.y += this.vy * dt * 0.3;
+      this.scintille += dt * 1.4;
+      if (this.mortFade <= 0) { this.mortFade = 0; this.morte = true; }
+      return;
+    }
+
     /* --- 1. Perception : trouver la nourriture la plus proche
        dans le rayon de vision. --- */
     const cible = world.nourritureLaPlusProche(this.x, this.y, this.vision);
@@ -377,7 +457,11 @@ class Spirit {
     const cout = CONF.coutBaseVie
                + CONF.coutMouvement * this.vitesse * this.vitesse;
     this.energie -= cout * dt;
-    if (this.energie <= 0) { this.morte = true; return; }
+    if (this.energie <= 0) { this.mourante = true; return; } // entre en extinction
+
+    // Vitalité affichée : suit l'énergie en douceur (pour l'éclat du rendu).
+    const cibleVit = clamp(this.energie / CONF.energieMax, 0, 1);
+    this.vitaliteAff = lerp(this.vitaliteAff, cibleVit, CONF.lissageVitalite);
 
     /* --- 6. Reproduction --- */
     if (this.energie >= CONF.seuilReproduction) {
@@ -389,8 +473,9 @@ class Spirit {
         genomeEnfant,
         this.generation + 1
       );
-      // L'enfant hérite d'une teinte proche du parent (dérive douce).
-      enfant.teinte = (this.teinte + rand(-12, 12) + 360) % 360;
+      // L'apparence de l'enfant découle entièrement de son génome (voir
+      // apparence()), donc la couleur/forme dérive du parent via la seule
+      // mutation des gènes : les lignées restent visuellement cohérentes.
       world.naissances.push(enfant);
     }
 
@@ -545,6 +630,78 @@ function nettoie(arr, keep) {
 }
 
 /* ================================================================
+   7.bis  APPARENCE — mapping centralisé GÈNES → RENDU  (cœur de la V2)
+   ----------------------------------------------------------------
+   Point unique à modifier pour changer la LECTURE visuelle de
+   l'évolution. À partir d'un génome + d'une vitalité (énergie lissée
+   dans [0,1]), renvoie tous les paramètres de dessin.
+
+   Lecture voulue (un esprit doit être lisible au premier coup d'œil) :
+     • gène taille   → corpulence : rayon du cœur et du halo
+     • gène vitesse  → silhouette : étirement fuselé dans la direction
+     • gène vision   → teinte     : position sur une palette froide
+     • énergie       → éclat      : opacité de la lueur + taille du halo
+
+   Pour rebrancher un gène sur un autre canal visuel, il suffit de
+   changer les quelques lignes ci-dessous.
+   ================================================================ */
+
+// Normalise la valeur d'un gène dans [0,1] selon ses bornes déclarées
+// dans GENES — marche automatiquement pour tout nouveau gène ajouté.
+function normGene(nom, valeur) {
+  const d = GENES[nom];
+  return clamp((valeur - d.min) / (d.max - d.min), 0, 1);
+}
+
+// Palette nocturne : on contraint la teinte à une bande froide et
+// lumineuse (vert → cyan → bleu → violet → rose doux). Jamais de
+// jaune/rouge criards qui casseraient l'ambiance forêt.
+const PALETTE = {
+  hueMin: 145,   // vert tendre
+  hueMax: 320,   // rose-violet doux
+  saturation: 82,
+  lumiereCoeur: 82,
+  lumiereHalo: 64,
+};
+
+function apparence(genome, vitalite) {
+  const tVitesse = normGene("vitesse", genome.vitesse);
+  const tVision  = normGene("vision",  genome.vision);
+
+  // Teinte pilotée par la vision : déterministe, donc les descendants
+  // dérivent doucement avec les mutations et forment des familles de
+  // couleurs reconnaissables à l'écran.
+  const teinte = lerp(PALETTE.hueMin, PALETTE.hueMax, tVision);
+
+  // Corpulence : le rayon du cœur est directement le gène taille.
+  const rayon = genome.taille;
+
+  // Silhouette : un esprit rapide s'allonge dans sa direction (fuselé,
+  // impression de traînée) ; un esprit lent reste rond et lourd.
+  // 1 = parfaitement rond, >1 = étiré.
+  const etirement = lerp(1.0, 2.3, tVitesse);
+
+  // Éclat : l'énergie pilote l'opacité (faim et mort lisibles). Courbe
+  // smoothstep + plancher : un esprit affamé pâlit nettement sans
+  // disparaître d'un coup.
+  const s = vitalite * vitalite * (3 - 2 * vitalite);   // smoothstep
+  const eclat = lerp(0.14, 1.0, s);
+
+  // Le halo grandit avec la corpulence ET l'énergie.
+  const rayonHalo = rayon * lerp(4.0, 7.5, vitalite);
+
+  return {
+    teinte,
+    rayon,
+    etirement,
+    rayonHalo,
+    eclat,
+    couleurCoeur: `hsla(${teinte}, ${PALETTE.saturation}%, ${PALETTE.lumiereCoeur}%, ${0.95 * eclat})`,
+    couleurHalo:  `hsla(${teinte}, ${PALETTE.saturation + 6}%, ${PALETTE.lumiereHalo}%, ${0.20 * eclat})`,
+  };
+}
+
+/* ================================================================
    8. RENDU
    ================================================================ */
 const canvas = document.getElementById("scene");
@@ -587,24 +744,43 @@ function dessiner(world) {
     ctx.fill();
   }
 
-  /* --- Esprits lumineux : halo doux + cœur brillant. --- */
+  /* --- Esprits lumineux : apparence entièrement dérivée du génome. --- */
   for (const s of world.spirits) {
-    // La luminosité reflète l'énergie : un esprit affamé pâlit.
-    const vitalite = clamp(s.energie / CONF.energieMax, 0.15, 1);
-    const pulse = 0.82 + 0.18 * Math.sin(s.scintille);
-    const r = s.taille;
+    // Fondu du cycle de vie : apparition à la naissance, extinction à la
+    // mort. Sert d'opacité globale, multipliée à l'éclat issu du génome.
+    const cycle = s.mourante ? s.mortFade : s.naissanceFade;
+    if (cycle <= 0.001) continue;
 
-    const couleurCoeur = `hsla(${s.teinte}, 90%, 82%, ${0.95 * vitalite})`;
-    const couleurHalo  = `hsla(${s.teinte}, 95%, 65%, ${0.18 * vitalite * pulse})`;
+    // Toute l'apparence (taille, étirement, teinte, éclat) en un appel.
+    const a = apparence(s.genome, s.vitaliteAff);
+    const pulse = 0.85 + 0.15 * Math.sin(s.scintille);
 
-    // Halo diffus (rayon proportionnel à la taille et à la vitalité).
-    halo(s.x, s.y, r * 7 * (0.6 + 0.4 * vitalite), couleurHalo);
+    // Orientation = direction réelle du mouvement (pour le fuselé).
+    const ang = Math.atan2(s.vy, s.vx);
+
+    // Étirement à surface ~constante : on dilate l'axe du déplacement
+    // (ex) et on comprime un peu l'axe transverse (ey).
+    const ex = a.etirement;
+    const ey = 1 / Math.sqrt(ex);
+
+    // On dessine dans un repère local translaté/orienté/étiré : un simple
+    // cercle y devient la silhouette fuselée alignée sur le mouvement.
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(ang);
+    ctx.scale(ex, ey);
+    ctx.globalAlpha = cycle;          // fondu naissance/mort
+
+    // Halo diffus (s'étire avec le corps via la transformation).
+    halo(0, 0, a.rayonHalo * (0.9 + 0.1 * pulse), a.couleurHalo);
 
     // Cœur brillant.
     ctx.beginPath();
-    ctx.fillStyle = couleurCoeur;
-    ctx.arc(s.x, s.y, r * pulse, 0, TWO_PI);
+    ctx.fillStyle = a.couleurCoeur;
+    ctx.arc(0, 0, a.rayon * pulse, 0, TWO_PI);
     ctx.fill();
+
+    ctx.restore();                    // restaure transform + globalAlpha
   }
 
   // On rétablit le mode normal pour le reste.
@@ -661,7 +837,11 @@ function boucle(maintenant) {
 const el = id => document.getElementById(id);
 
 function majHUD() {
-  el("hud-pop").textContent  = world.spirits.length;
+  // On ne compte que les esprits vivants (les mourants sont encore dans
+  // le tableau le temps de leur fondu d'extinction).
+  let vivants = 0;
+  for (const s of world.spirits) if (!s.mourante) vivants++;
+  el("hud-pop").textContent  = vivants;
   el("hud-food").textContent = world.foods.length;
   el("hud-gen").textContent  = world.generationMax;
 }
